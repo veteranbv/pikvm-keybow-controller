@@ -1,21 +1,57 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Cancel superseded pull request validation only; every main run completes.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  quality:
+  changes:
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    outputs:
+      docs_only: ${{ steps.filter.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Classify changed paths
+        id: filter
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${BASE_SHA:-}" ]] || [[ "${BASE_SHA}" == "0000000000000000000000000000000000000000" ]] || ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mapfile -t files < <(git diff --no-renames --name-only "${BASE_SHA}...HEAD")
+          if [[ "${#files[@]}" -eq 0 ]]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          docs_only="true"
+          for f in "${files[@]}"; do
+            if [[ ! "$f" =~ ^(docs/.*\.md|README\.md|AGENTS\.md)$ ]]; then
+              docs_only="false"
+              break
+            fi
+          done
+          echo "docs_only=${docs_only}" >> "$GITHUB_OUTPUT"
+          echo "Classified ${#files[@]} changed files: docs_only=${docs_only}"
+
+  checks:
+    needs: [changes]
+    if: ${{ needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -71,3 +107,30 @@ jobs:
         # and run them against a local TLS server. Nothing imports keybow,
         # GPIO or SPI, and no PiKVM is contacted.
         run: python -m unittest discover -s tests -v
+
+  quality:
+    needs: [changes, checks]
+    if: ${{ always() }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    steps:
+      - name: Require quality verdict
+        shell: bash
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+          CHECKS_RESULT: ${{ needs.checks.result }}
+        run: |
+          set -euo pipefail
+          if [[ "$CHANGES_RESULT" != "success" ]]; then
+            echo "::error::Change detection incomplete: changes=${CHANGES_RESULT}"
+            exit 1
+          fi
+          expected="success"
+          if [[ "$DOCS_ONLY" == "true" ]]; then
+            expected="skipped"
+          fi
+          if [[ "$CHECKS_RESULT" != "$expected" ]]; then
+            echo "::error::Quality checks incomplete (docs_only=${DOCS_ONLY}): checks=${CHECKS_RESULT} (expected ${expected})"
+            exit 1
+          fi
