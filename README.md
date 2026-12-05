@@ -44,18 +44,18 @@ This is a control-only device. For visual status displays showing which server i
 
 ```bash
 pikvm-keybow-controller/
-├── README.md                 # This file
-├── .env                      # Your local config (gitignored)
-├── .env.example              # Template for .env
+├── README.md
+├── .env
+├── .env.example
 ├── .gitignore
 ├── src/
-│   └── pikvm_keybow.py       # Main controller script
+│   └── pikvm_keybow.py
 ├── systemd/
-│   └── pikvm-keybow.service.template  # Systemd unit template
+│   └── pikvm-keybow.service.template
 └── scripts/
-    ├── install.sh            # Installation script
-    ├── led_test.py           # LED index discovery
-    └── key_test.py           # Key index discovery
+    ├── install.sh
+    ├── led_test.py
+    └── key_test.py
 ```
 
 ## Configuration

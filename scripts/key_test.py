@@ -1,15 +1,4 @@
 #!/usr/bin/env python3
-"""
-Key Index Discovery Script
-==========================
-Prints key index when any button is pressed on the Keybow Mini.
-Useful for mapping physical buttons to their software indices.
-
-Keybow Mini key mapping (discovered):
-    Key 6 = Physical LEFT
-    Key 3 = Physical CENTER
-    Key 0 = Physical RIGHT
-"""
 
 import keybow
 import signal
