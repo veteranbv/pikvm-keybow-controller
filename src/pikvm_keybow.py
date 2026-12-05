@@ -40,20 +40,30 @@ def port_count():
     return int(os.getenv("TOTAL_PORTS", "8"))
 
 
-def get_current_port():
+def pikvm_request(method, path):
     config = credentials()
     if config is None:
-        print("ERROR: Missing required environment variables!")
-        print("Set PIKVM_HOST, PIKVM_USER, and PIKVM_PASS")
         return None
     host, user, password = config
+    return requests.request(
+        method,
+        f"{host}{path}",
+        auth=HTTPBasicAuth(user, password),
+        timeout=5,
+    )
+
+
+def missing_credentials():
+    print("ERROR: Missing required environment variables!")
+    print("Set PIKVM_HOST, PIKVM_USER, and PIKVM_PASS")
+
+
+def get_current_port():
     try:
-        resp = requests.get(
-            f"{host}/api/switch",
-            auth=HTTPBasicAuth(user, password),
-            verify=True,
-            timeout=5,
-        )
+        resp = pikvm_request("GET", "/api/switch")
+        if resp is None:
+            missing_credentials()
+            return None
         data = resp.json()
         return data["result"]["summary"]["active_port"]
     except Exception as e:
@@ -62,19 +72,11 @@ def get_current_port():
 
 
 def set_port(port):
-    config = credentials()
-    if config is None:
-        print("ERROR: Missing required environment variables!")
-        print("Set PIKVM_HOST, PIKVM_USER, and PIKVM_PASS")
-        return False
-    host, user, password = config
     try:
-        resp = requests.post(
-            f"{host}/api/switch/set_active?port={port}",
-            auth=HTTPBasicAuth(user, password),
-            verify=True,
-            timeout=5,
-        )
+        resp = pikvm_request("POST", f"/api/switch/set_active?port={port}")
+        if resp is None:
+            missing_credentials()
+            return False
         return resp.status_code == 200
     except Exception as e:
         print(f"Error setting port: {e}")
@@ -143,8 +145,7 @@ def main():
     except ImportError:
         pass
     if credentials() is None:
-        print("ERROR: Missing required environment variables!")
-        print("Set PIKVM_HOST, PIKVM_USER, and PIKVM_PASS")
+        missing_credentials()
         print("Either export them or create a .env file")
         sys.exit(1)
     ports = port_count()
