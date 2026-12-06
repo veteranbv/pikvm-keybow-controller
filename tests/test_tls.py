@@ -1,22 +1,70 @@
-"""Exercise the actual API functions against local TLS, without GPIO or PiKVM."""
+"""Exercise the controller's API against local TLS, without GPIO or PiKVM."""
 
 import ast
 import contextlib
 import http.server
+import importlib.util
 import io
 import json
 import os
 import shutil
 import ssl
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import requests
-from requests.auth import HTTPBasicAuth
+CONTROLLER = Path(__file__).resolve().parents[1] / "src" / "pikvm_keybow.py"
+KEYBOW_IMPORT_FIX = (
+    "import keybow only inside main() so tests can import src/pikvm_keybow.py"
+)
+
+
+def imports_keybow(node):
+    if isinstance(node, ast.Import):
+        return any(alias.name.split(".")[0] == "keybow" for alias in node.names)
+    if isinstance(node, ast.ImportFrom):
+        return (node.module or "").split(".")[0] == "keybow"
+    return False
+
+
+def keybow_import_lines_outside_main(tree):
+    lines = []
+
+    def walk(node, inside_main):
+        inside = inside_main or (
+            isinstance(node, ast.FunctionDef) and node.name == "main"
+        )
+        if imports_keybow(node) and not inside:
+            lines.append(node.lineno)
+        for child in ast.iter_child_nodes(node):
+            walk(child, inside)
+
+    walk(tree, False)
+    return lines
+
+
+def load_controller():
+    spec = importlib.util.spec_from_file_location("pikvm_keybow_under_test", CONTROLLER)
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except ModuleNotFoundError as error:
+        name = error.name or ""
+        if name == "keybow" or name.startswith("keybow."):
+            raise AssertionError(KEYBOW_IMPORT_FIX) from error
+        raise
+    except SystemExit as error:
+        raise AssertionError(
+            "sys.exit runs at import; check configuration inside main() "
+            "so tests can import src/pikvm_keybow.py"
+        ) from error
+    if "keybow" in sys.modules:
+        raise AssertionError(KEYBOW_IMPORT_FIX)
+    return module
 
 
 class TLSRequests(unittest.TestCase):
@@ -73,14 +121,11 @@ class TLSRequests(unittest.TestCase):
                 self.end_headers()
                 self.wfile.write(body)
 
-            def do_GET(self):  # noqa: N802 - HTTP server dispatch requires this name
-                self.respond()
-
-            def do_POST(self):  # noqa: N802 - HTTP server dispatch requires this name
-                self.respond()
-
             def log_message(self, *args):
                 pass
+
+        Handler.do_GET = Handler.respond
+        Handler.do_POST = Handler.respond
 
         cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -89,6 +134,7 @@ class TLSRequests(unittest.TestCase):
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
         cls.addClassCleanup(cls.stop_server)
+        cls.controller = load_controller()
 
     @classmethod
     def stop_server(cls):
@@ -98,31 +144,23 @@ class TLSRequests(unittest.TestCase):
 
     def setUp(self):
         # Keep user proxy, CA, home and account configuration out of the test.
-        environment = patch.dict(os.environ, {"NO_PROXY": "localhost,127.0.0.1"}, clear=True)
+        environment = patch.dict(
+            os.environ,
+            {
+                "NO_PROXY": "localhost,127.0.0.1",
+                "PIKVM_HOST": f"https://localhost:{self.server.server_port}",
+                "PIKVM_USER": "synthetic-user",
+                "PIKVM_PASS": "synthetic-password",
+            },
+            clear=True,
+        )
         environment.start()
         self.addCleanup(environment.stop)
         self.hits.clear()
-        path = Path(__file__).resolve().parents[1] / "src" / "pikvm_keybow.py"
-        tree = ast.parse(path.read_text())
-        functions = [
-            node
-            for node in tree.body
-            if isinstance(node, ast.FunctionDef) and node.name in ("get_current_port", "set_port")
-        ]
-        self.assertEqual(len(functions), 2)
-        self.scope = {
-            "requests": requests,
-            "HTTPBasicAuth": HTTPBasicAuth,
-            "PIKVM_HOST": f"https://localhost:{self.server.server_port}",
-            "PIKVM_USER": "synthetic-user",
-            "PIKVM_PASS": "synthetic-password",
-        }
-        # Execute only the unchanged API functions, never module/GPIO startup.
-        exec(compile(ast.Module(body=functions, type_ignores=[]), str(path), "exec"), self.scope)
 
     def call(self, name, *args):
         with contextlib.redirect_stdout(io.StringIO()):
-            return self.scope[name](*args)
+            return getattr(self.controller, name)(*args)
 
     def test_untrusted_certificate_stops_both_requests_before_http(self):
         self.assertIsNone(self.call("get_current_port"))
@@ -137,10 +175,25 @@ class TLSRequests(unittest.TestCase):
 
     def test_trusted_certificate_with_wrong_hostname_stops_both_requests(self):
         os.environ["REQUESTS_CA_BUNDLE"] = str(self.certificate)
-        self.scope["PIKVM_HOST"] = f"https://127.0.0.1:{self.server.server_port}"
+        os.environ["PIKVM_HOST"] = f"https://127.0.0.1:{self.server.server_port}"
         self.assertIsNone(self.call("get_current_port"))
         self.assertFalse(self.call("set_port", 2))
         self.assertEqual(self.hits, [])
+
+
+class KeybowStaysOutOfImport(unittest.TestCase):
+    def test_source_imports_keybow_only_inside_main(self):
+        tree = ast.parse(CONTROLLER.read_text(encoding="utf-8"))
+        lines = keybow_import_lines_outside_main(tree)
+        self.assertEqual(lines, [], f"{KEYBOW_IMPORT_FIX} (lines {lines})")
+
+    def test_module_level_import_is_rejected(self):
+        sample = "import " + "keybow\n"
+        self.assertEqual(keybow_import_lines_outside_main(ast.parse(sample)), [1])
+
+    def test_loading_the_controller_does_not_import_keybow(self):
+        load_controller()
+        self.assertNotIn("keybow", sys.modules, KEYBOW_IMPORT_FIX)
 
 
 if __name__ == "__main__":
