@@ -121,11 +121,14 @@ class TLSRequests(unittest.TestCase):
                 self.end_headers()
                 self.wfile.write(body)
 
+            def do_GET(self):  # noqa: N802 - HTTP server dispatch requires this name
+                self.respond()
+
+            def do_POST(self):  # noqa: N802 - HTTP server dispatch requires this name
+                self.respond()
+
             def log_message(self, *args):
                 pass
-
-        Handler.do_GET = Handler.respond
-        Handler.do_POST = Handler.respond
 
         cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
