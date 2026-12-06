@@ -242,7 +242,7 @@ FileNotFoundError: /dev/spidev0.0
 
 **Check**:
 
-1. Pi can reach PiKVM: `curl -k https://YOUR_PIKVM_IP/api/switch -u admin:password`
+1. Pi can reach PiKVM: `curl --fail --user "$PIKVM_USER" https://pikvm.example.net/api/switch`
 2. Firewall allows traffic between controller and PiKVM on port 443
 3. If your Pi Zero's WiFi and PiKVM are on different VLANs, ensure you have a firewall rule allowing traffic between them
 
