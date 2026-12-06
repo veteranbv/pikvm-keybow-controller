@@ -103,9 +103,6 @@ jobs:
         run: shellcheck --severity=warning scripts/install.sh
 
       - name: Run tests
-        # The tests extract the HTTPS functions from the controller with ast
-        # and run them against a local TLS server. Nothing imports keybow,
-        # GPIO or SPI, and no PiKVM is contacted.
         run: python -m unittest discover -s tests -v
 
   quality:
