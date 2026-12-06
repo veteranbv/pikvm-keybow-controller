@@ -1,10 +1,7 @@
 # Agent guide
 
 A three-button Keybow Mini controller for PiKVM Switch ports, running on a
-Raspberry Pi Zero W. `src/pikvm_keybow.py` imports `keybow` and touches GPIO
-at import time, so tests never import it: `tests/test_tls.py` extracts the
-HTTPS functions with `ast` and runs them against a local TLS server. Keep new
-tests hardware-free the same way. See README.md.
+Raspberry Pi Zero W.
 
 Never commit `.env`, real PiKVM addresses, credentials or the rendered
 `systemd/pikvm-keybow.service`.
@@ -49,7 +46,7 @@ Reviewers (Codex, Claude Code, humans) apply these to every pull request.
   bypassed; credentials logged, committed or sent anywhere but the configured
   PiKVM; a button press that switches to the wrong port or sends an ATX or
   power action; the service failing to start or recover on the Pi; tests or
-  CI that import the hardware module or contact a real PiKVM; CI that runs
+  CI that import keybow or contact a real PiKVM; CI that runs
   pull request code with secrets or write tokens. Prioritize these.
 - Report only issues the change introduces or makes worse; mark pre-existing
   problems as pre-existing.
