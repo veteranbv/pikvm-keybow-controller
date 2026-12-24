@@ -190,6 +190,16 @@ sudo systemctl status pikvm-keybow
 journalctl -u pikvm-keybow -f
 ```
 
+### Updating
+
+```bash
+cd pikvm-keybow-controller
+git pull
+./scripts/install.sh
+```
+
+The installer keeps your `.env` and restarts the service if it is running.
+
 ## PiKVM API Reference
 
 ### Endpoints Used
