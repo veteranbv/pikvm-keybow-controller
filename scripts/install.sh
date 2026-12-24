@@ -72,6 +72,10 @@ if [ ! -f "$INSTALL_DIR/.env" ]; then
 else
     echo "✓ .env already exists, skipping"
 fi
+# It holds the PiKVM password, so only this user may read it.
+if [ -f "$INSTALL_DIR/.env" ]; then
+    chmod 600 "$INSTALL_DIR/.env"
+fi
 
 # Generate and install systemd service from template
 echo ""
@@ -82,10 +86,12 @@ if [ -f "$TEMPLATE_FILE" ]; then
         -e "s|{{INSTALL_DIR}}|$INSTALL_DIR|g" \
         "$TEMPLATE_FILE" | sudo tee /etc/systemd/system/pikvm-keybow.service > /dev/null
     echo "✓ Generated service file for user '$USER'"
+    sudo systemctl daemon-reload
+    # Does nothing on a first install. After an update it loads the new files.
+    sudo systemctl try-restart "$SERVICE_NAME"
 else
     echo "WARNING: Service template not found at $TEMPLATE_FILE"
 fi
-sudo systemctl daemon-reload
 
 echo ""
 echo "=== Installation Complete ==="
