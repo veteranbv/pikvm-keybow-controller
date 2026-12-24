@@ -77,7 +77,9 @@ nano .env
 
 > **Warning**: Never commit `.env` - it contains secrets and is gitignored.
 
-For HTTPS API requests, the controller verifies the certificate chain and hostname.
+The controller does not start with an `http://` address, because the password goes
+with every request. Only `localhost` and `127.0.0.1` are exempt. It verifies the
+certificate chain and hostname.
 For a private issuer, set `REQUESTS_CA_BUNDLE` in `.env` or the service environment
 to a readable PEM file containing the issuing CA certificates. Keep server
 private keys on the PiKVM. Publicly trusted certificates use Requests' default

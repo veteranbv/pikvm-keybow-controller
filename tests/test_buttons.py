@@ -91,7 +91,7 @@ class Buttons(unittest.TestCase):
         self.folder = Path(folder.name)
         (self.folder / "keybow.py").write_text(STAND_IN, encoding="utf-8")
 
-    def start(self, ports="8"):
+    def start(self, ports="8", host=None):
         self.process = subprocess.Popen(
             [sys.executable, str(CONTROLLER)],
             cwd=self.folder,
@@ -100,7 +100,7 @@ class Buttons(unittest.TestCase):
                 "PYTHONPATH": str(self.folder),
                 "FRAMES": str(self.folder / "frames"),
                 "NO_PROXY": "127.0.0.1",
-                "PIKVM_HOST": self.host,
+                "PIKVM_HOST": host or self.host,
                 "PIKVM_USER": "synthetic-user",
                 "PIKVM_PASS": "synthetic-password",
                 "TOTAL_PORTS": ports,
@@ -191,6 +191,24 @@ class Buttons(unittest.TestCase):
         self.press(HOME)
         self.read_until("Switched to port 0")
         self.assertEqual(self.stop()[:19], [IDLE] + [RED, IDLE] * 9)
+
+    def test_an_address_without_tls_stops_the_start(self):
+        for host in (
+            "http://pikvm.invalid",
+            "HTTP://pikvm.invalid",
+            "http://localhost@pikvm.invalid",
+            "http://127.0.0.1.pikvm.invalid",
+            "pikvm.invalid",
+            "https://",
+            "https://[pikvm.invalid",
+        ):
+            with self.subTest(host=host):
+                self.start(host=host)
+                self.read_until("PIKVM_HOST must start with https://")
+                self.assertEqual(self.process.wait(timeout=20), 1)
+        self.assertFalse((self.folder / "frames").exists())
+        self.start(host="HTTPS://pikvm.invalid")
+        self.read_until("Ready")
 
     def test_impossible_port_counts_stop_the_start(self):
         for ports in ("0", "-8", "", "eight"):
