@@ -49,6 +49,11 @@ jobs:
           echo "docs_only=${docs_only}" >> "$GITHUB_OUTPUT"
           echo "Classified ${#files[@]} changed files: docs_only=${docs_only}"
 
+      - name: Check that nothing turns TLS verification off
+        # Here because a documentation change skips the job below, and the
+        # README holds commands that people copy.
+        run: python3 -m unittest discover -s tests -p test_tls_policy.py
+
   checks:
     needs: [changes]
     if: ${{ needs.changes.outputs.docs_only != 'true' }}
