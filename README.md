@@ -38,7 +38,8 @@ This is a control-only device. For visual status displays showing which server i
 | Orange | Previous port (success) |
 | Cyan | Next port (success) |
 | Green | Home/Port 0 (success) |
-| Red | Error (API timeout, network issue) |
+| Red | Error (API timeout, network issue, refused request). The log has the reason |
+| Off | Service stopped |
 
 ## Project Structure
 

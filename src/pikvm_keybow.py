@@ -37,7 +37,14 @@ def credentials():
 
 
 def port_count():
-    return int(os.getenv("TOTAL_PORTS", "8"))
+    value = os.getenv("TOTAL_PORTS", "8")
+    try:
+        ports = int(value)
+    except ValueError:
+        ports = 0
+    if ports < 1:
+        sys.exit(f"ERROR: TOTAL_PORTS must be a whole number from 1 up, not {value!r}")
+    return ports
 
 
 def pikvm_request(method, path):
@@ -45,12 +52,17 @@ def pikvm_request(method, path):
     if config is None:
         return None
     host, user, password = config
-    return requests.request(
+    # A redirect would turn the POST into a GET, and a login page answers that with 200.
+    resp = requests.request(
         method,
         f"{host}{path}",
         auth=HTTPBasicAuth(user, password),
         timeout=5,
+        allow_redirects=False,
     )
+    if resp.status_code != 200:
+        raise requests.HTTPError(f"PiKVM answered with status {resp.status_code}")
+    return resp
 
 
 def missing_credentials():
@@ -77,7 +89,7 @@ def set_port(port):
         if resp is None:
             missing_credentials()
             return False
-        return resp.status_code == 200
+        return True
     except Exception as e:
         print(f"Error setting port: {e}")
         return False
@@ -108,7 +120,8 @@ def go_prev(total):
     if current is None:
         flash_error()
         return
-    new_port = (current - 1) % total
+    # PiKVM reports -1 while no port is active. PREV then goes to the last port.
+    new_port = (max(current, 0) - 1) % total
     if set_port(new_port):
         flash_led(LED_LEFT, COLOR_PREV)
         print(f"Switched to port {new_port}")
@@ -139,6 +152,8 @@ def go_home():
 
 def main():
     global keybow
+    # Under systemd, Python would hold log lines back until its buffer is full.
+    sys.stdout.reconfigure(line_buffering=True)
     try:
         from dotenv import load_dotenv
         load_dotenv()
@@ -169,6 +184,8 @@ def main():
         elif index == KEY_RIGHT:
             go_next(ports)
 
+    # A normal exit lets the Keybow library turn the lights off.
+    signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(0))
     keybow.setup()
     set_all_leds(*COLOR_IDLE)
     print("Ready. Waiting for button presses...")
