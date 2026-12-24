@@ -4,6 +4,7 @@ import os
 import signal
 import sys
 import time
+from urllib.parse import urlsplit
 
 import requests
 from requests.auth import HTTPBasicAuth
@@ -34,6 +35,22 @@ def credentials():
     if not host or not user or not password:
         return None
     return host, user, password
+
+
+def require_https(host):
+    """Every request carries the password. Only this device itself may be asked without TLS."""
+    try:
+        url = urlsplit(host)
+        name = url.hostname
+    except ValueError:
+        name = None
+    if not name or url.scheme != "https" and (
+        url.scheme != "http" or name not in ("127.0.0.1", "localhost")
+    ):
+        sys.exit(
+            "ERROR: PIKVM_HOST must start with https://, "
+            "or the PiKVM password would cross the network unencrypted"
+        )
 
 
 def port_count():
@@ -163,6 +180,7 @@ def main():
         missing_credentials()
         print("Either export them or create a .env file")
         sys.exit(1)
+    require_https(os.environ["PIKVM_HOST"])
     ports = port_count()
 
     import keybow as keybow_module
