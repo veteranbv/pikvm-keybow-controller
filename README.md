@@ -236,11 +236,15 @@ Uses HTTP Basic Auth. Credentials are read from the `.env` file.
 RuntimeError: Failed to add edge detection
 ```
 
-**Solution**: Use `rpi-lgpio` instead of `RPi.GPIO`:
+**Solution**: Use `rpi-lgpio` instead of `RPi.GPIO`. Both install the same module, so
+removing one also takes files from the other. `--force-reinstall` puts them back:
 
 ```bash
-pip uninstall RPi.GPIO
-pip install rpi-lgpio
+cd ~/pikvm-ctrl
+source venv/bin/activate
+pip uninstall -y RPi.GPIO
+pip install --force-reinstall rpi-lgpio
+sudo systemctl restart pikvm-keybow
 ```
 
 ### SPI Not Found
