@@ -110,10 +110,12 @@ class TLSRequests(unittest.TestCase):
             env={"PATH": os.defpath},
         )
         cls.hits = []
+        cls.paths = []
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def respond(self):
                 cls.hits.append(self.command)
+                cls.paths.append(self.path)
                 body = json.dumps({"result": {"summary": {"active_port": 3}}}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -157,6 +159,7 @@ class TLSRequests(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
         self.hits.clear()
+        self.paths.clear()
 
     def call(self, name, *args):
         with contextlib.redirect_stdout(io.StringIO()):
@@ -179,6 +182,52 @@ class TLSRequests(unittest.TestCase):
         self.assertIsNone(self.call("get_current_port"))
         self.assertFalse(self.call("set_port", 2))
         self.assertEqual(self.hits, [])
+
+    def test_trailing_slash_on_host_does_not_double_slash(self):
+        os.environ["REQUESTS_CA_BUNDLE"] = str(self.certificate)
+        os.environ["PIKVM_HOST"] = f"https://localhost:{self.server.server_port}/"
+        self.assertEqual(self.call("get_current_port"), 3)
+        self.assertEqual(self.paths, ["/api/switch"])
+
+    def test_plaintext_http_is_refused_in_request_layer_without_sending_basic_auth(
+        self,
+    ):
+        for bad_host in (
+            "http://pikvm.invalid",
+            "HTTP://pikvm.invalid",
+            " http://pikvm.invalid",
+            "pikvm.invalid",
+            "https://user:pass@pikvm.invalid",
+        ):
+            with self.subTest(host=bad_host):
+                os.environ["PIKVM_HOST"] = bad_host
+                with patch.object(self.controller.requests, "request") as mock_req:
+                    with self.assertRaises(ValueError):
+                        self.controller.pikvm_request("GET", "/api/switch")
+                    self.assertIsNone(self.call("get_current_port"))
+                    self.assertFalse(self.call("set_port", 2))
+                    mock_req.assert_not_called()
+
+    def test_go_prev_and_go_next_reject_out_of_range_port_counts(self):
+        for bad_total in (0, -1, 21, True, False, "0", "21", "bad"):
+            with self.subTest(total=bad_total):
+                with self.assertRaises(ValueError):
+                    self.controller.go_prev(bad_total)
+                with self.assertRaises(ValueError):
+                    self.controller.go_next(bad_total)
+        self.assertEqual(self.hits, [])
+
+    def test_get_current_port_rejects_malformed_active_port(self):
+        for bad_active in (None, "3", True, -2):
+            with self.subTest(active_port=bad_active):
+                fake_resp = unittest.mock.Mock()
+                fake_resp.json.return_value = {
+                    "result": {"summary": {"active_port": bad_active}}
+                }
+                with patch.object(
+                    self.controller, "pikvm_request", return_value=fake_resp
+                ):
+                    self.assertIsNone(self.call("get_current_port"))
 
 
 class KeybowStaysOutOfImport(unittest.TestCase):

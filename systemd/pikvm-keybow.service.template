@@ -11,6 +11,7 @@ WorkingDirectory={{INSTALL_DIR}}
 ExecStart={{INSTALL_DIR}}/venv/bin/python {{INSTALL_DIR}}/pikvm_keybow.py
 Restart=always
 RestartSec=5
+RestartPreventExitStatus=78
 
 # Logging
 StandardOutput=journal

@@ -2,8 +2,10 @@
 
 import os
 import signal
+import stat
 import sys
 import time
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import requests
@@ -25,7 +27,61 @@ COLOR_NEXT = (0, 255, 100)
 COLOR_HOME = (0, 255, 0)
 COLOR_ERROR = (255, 0, 0)
 
+# EX_CONFIG (sysexits.h): tells systemd not to restart-loop on invalid config.
+CONFIG_EXIT_CODE = 78
+DEFAULT_PORTS = 8
+# PiKVM Switch supports up to 5 daisy-chained 4-port units (ports 0 to 19).
+MAX_PORTS = 20
+
+HTTPS_ERROR = (
+    "ERROR: PIKVM_HOST must start with https://, "
+    "or the PiKVM password would cross the network unencrypted"
+)
+
 keybow = None
+
+
+def config_error(message):
+    print(message, file=sys.stderr)
+    sys.exit(CONFIG_EXIT_CODE)
+
+
+def find_env_file():
+    for candidate in (Path(".env"), Path(__file__).resolve().parent / ".env"):
+        if candidate.exists() or candidate.is_symlink():
+            return candidate
+    return None
+
+
+def validate_env_permissions(path):
+    """Refuse a .env file that group or other users can read or write."""
+    try:
+        st = os.stat(path)
+    except OSError as err:
+        raise ValueError(f"ERROR: cannot inspect {path}: {err}") from err
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError(f"ERROR: {path} must be a regular file")
+    mode = stat.S_IMODE(st.st_mode)
+    if mode & 0o077:
+        raise ValueError(
+            f"ERROR: {path} has permissions {mode:04o}; "
+            f"run 'chmod 600 {path}' so other users cannot read the PiKVM password"
+        )
+
+
+def load_env_file():
+    env_path = find_env_file()
+    if env_path is None:
+        return
+    try:
+        validate_env_permissions(env_path)
+    except ValueError as err:
+        config_error(str(err))
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        return
+    load_dotenv(dotenv_path=env_path)
 
 
 def credentials():
@@ -34,34 +90,82 @@ def credentials():
     password = os.getenv("PIKVM_PASS")
     if not host or not user or not password:
         return None
+    if not host.strip() or not user.strip() or not password.strip():
+        return None
     return host, user, password
+
+
+def validate_host(host):
+    """Validate PIKVM_HOST before sending Basic Auth credentials.
+
+    Every request carries the password. Only local loopback (localhost,
+    127.0.0.1) may be asked without TLS.
+    """
+    if (
+        not isinstance(host, str)
+        or not host
+        or "\\" in host
+        or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in host)
+    ):
+        raise ValueError(HTTPS_ERROR)
+    try:
+        url = urlsplit(host)
+        name = url.hostname
+        port = url.port
+    except ValueError as err:
+        raise ValueError(HTTPS_ERROR) from err
+    if (
+        not name
+        or (port is not None and port < 1)
+        or url.username is not None
+        or url.password is not None
+        or url.query
+        or url.fragment
+    ):
+        raise ValueError(HTTPS_ERROR)
+    if url.scheme != "https" and (
+        url.scheme != "http" or name not in ("127.0.0.1", "localhost")
+    ):
+        raise ValueError(HTTPS_ERROR)
+    return host.rstrip("/")
 
 
 def require_https(host):
     """Every request carries the password. Only this device itself may be asked without TLS."""
     try:
-        url = urlsplit(host)
-        name = url.hostname
-    except ValueError:
-        name = None
-    if not name or url.scheme != "https" and (
-        url.scheme != "http" or name not in ("127.0.0.1", "localhost")
-    ):
-        sys.exit(
-            "ERROR: PIKVM_HOST must start with https://, "
-            "or the PiKVM password would cross the network unencrypted"
+        return validate_host(host)
+    except ValueError as err:
+        config_error(str(err))
+
+
+def validate_port_count(value):
+    if isinstance(value, bool):
+        raise ValueError(
+            f"TOTAL_PORTS must be a whole number from 1 to {MAX_PORTS}, not {value!r}"
         )
+    if isinstance(value, int):
+        ports = value
+    elif isinstance(value, str) and value.isascii() and value.isdigit():
+        ports = int(value)
+    else:
+        raise ValueError(
+            f"TOTAL_PORTS must be a whole number from 1 to {MAX_PORTS}, not {value!r}"
+        )
+    if not 1 <= ports <= MAX_PORTS:
+        raise ValueError(
+            f"TOTAL_PORTS must be a whole number from 1 to {MAX_PORTS}, not {value!r}"
+        )
+    return ports
 
 
 def port_count():
-    value = os.getenv("TOTAL_PORTS", "8")
+    value = os.getenv("TOTAL_PORTS")
+    if value is None:
+        return DEFAULT_PORTS
     try:
-        ports = int(value)
-    except ValueError:
-        ports = 0
-    if ports < 1:
-        sys.exit(f"ERROR: TOTAL_PORTS must be a whole number from 1 up, not {value!r}")
-    return ports
+        return validate_port_count(value)
+    except ValueError as err:
+        config_error(f"ERROR: {err}")
 
 
 def pikvm_request(method, path):
@@ -69,10 +173,11 @@ def pikvm_request(method, path):
     if config is None:
         return None
     host, user, password = config
+    base_url = validate_host(host)
     # A redirect would turn the POST into a GET, and a login page answers that with 200.
     resp = requests.request(
         method,
-        f"{host}{path}",
+        f"{base_url}{path}",
         auth=HTTPBasicAuth(user, password),
         timeout=5,
         allow_redirects=False,
@@ -94,7 +199,14 @@ def get_current_port():
             missing_credentials()
             return None
         data = resp.json()
-        return data["result"]["summary"]["active_port"]
+        active_port = data["result"]["summary"]["active_port"]
+        if (
+            not isinstance(active_port, int)
+            or isinstance(active_port, bool)
+            or active_port < -1
+        ):
+            raise ValueError(f"Invalid active_port from PiKVM: {active_port!r}")
+        return active_port
     except Exception as e:
         print(f"Error getting port: {e}")
         return None
@@ -133,6 +245,7 @@ def flash_error():
 
 
 def go_prev(total):
+    total = validate_port_count(total)
     current = get_current_port()
     if current is None:
         flash_error()
@@ -147,6 +260,7 @@ def go_prev(total):
 
 
 def go_next(total):
+    total = validate_port_count(total)
     current = get_current_port()
     if current is None:
         flash_error()
@@ -171,23 +285,20 @@ def main():
     global keybow
     # Under systemd, Python would hold log lines back until its buffer is full.
     sys.stdout.reconfigure(line_buffering=True)
-    try:
-        from dotenv import load_dotenv
-        load_dotenv()
-    except ImportError:
-        pass
-    if credentials() is None:
+    sys.stderr.reconfigure(line_buffering=True)
+    load_env_file()
+    config = credentials()
+    if config is None:
         missing_credentials()
-        print("Either export them or create a .env file")
-        sys.exit(1)
-    require_https(os.environ["PIKVM_HOST"])
+        config_error("Either export them or create a .env file")
+    host = require_https(config[0])
     ports = port_count()
 
     import keybow as keybow_module
 
     keybow = keybow_module
     print("PiKVM Keybow Controller starting...")
-    print(f"Target: {os.environ['PIKVM_HOST']}")
+    print(f"Target: {host}")
     print(f"Ports: {ports}")
     print("Button mapping: [PREV] [HOME] [NEXT]")
 
