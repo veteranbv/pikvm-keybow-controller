@@ -64,7 +64,7 @@ pikvm-keybow-controller/
 Copy `.env.example` to `.env` and fill in your values:
 
 ```bash
-cp .env.example .env
+install -m 600 .env.example .env
 nano .env
 ```
 
@@ -73,12 +73,15 @@ nano .env
 | `PIKVM_HOST` | PiKVM HTTPS URL matching its certificate | `https://pikvm.example.net` |
 | `PIKVM_USER` | API username | `admin` |
 | `PIKVM_PASS` | API password | `secretpass` |
-| `TOTAL_PORTS` | Number of switch ports | `8` |
+| `TOTAL_PORTS` | Number of switch ports (1 to 20) | `8` |
 
 > **Warning**: Never commit `.env` - it contains secrets and is gitignored.
 
 The controller does not start with an `http://` address, because the password goes
-with every request. Only `localhost` and `127.0.0.1` are exempt. It verifies the
+with every request. Only `localhost` and `127.0.0.1` are exempt. It also refuses
+to start if `.env` is readable or writable by other users (`chmod 600 .env`), or
+if `TOTAL_PORTS` is outside `1` to `20`. Invalid configuration exits with status
+`78` so systemd stops instead of looping. It verifies the
 certificate chain and hostname.
 For a private issuer, set `REQUESTS_CA_BUNDLE` in `.env` or the service environment
 to a readable PEM file containing the issuing CA certificates. Keep server

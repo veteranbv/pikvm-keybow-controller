@@ -10,8 +10,9 @@
 #   - Network connectivity to PiKVM
 #
 
-set -e
+set -eo pipefail
 
+USER="${USER:-$(id -un)}"
 INSTALL_DIR="$HOME/pikvm-ctrl"
 SERVICE_NAME="pikvm-keybow"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -54,19 +55,23 @@ echo "Installing Python packages..."
 pip install --upgrade pip
 pip install keybow requests spidev rpi-lgpio python-dotenv
 
-# Copy main script
+# Copy main script with executable permissions
 if [ -f "$SCRIPT_DIR/../src/pikvm_keybow.py" ]; then
-    cp "$SCRIPT_DIR/../src/pikvm_keybow.py" "$INSTALL_DIR/"
+    install -m 755 "$SCRIPT_DIR/../src/pikvm_keybow.py" "$INSTALL_DIR/pikvm_keybow.py"
     echo "✓ Copied pikvm_keybow.py"
 else
     echo "WARNING: pikvm_keybow.py not found in ../src/"
     echo "You'll need to copy it manually"
 fi
 
-# Copy .env.example if .env doesn't exist
+# Copy .env.example if .env doesn't exist (created atomically as 0600)
+if [ -L "$INSTALL_DIR/.env" ] || { [ -e "$INSTALL_DIR/.env" ] && [ ! -f "$INSTALL_DIR/.env" ]; }; then
+    echo "ERROR: $INSTALL_DIR/.env must be a regular file, not a symlink or directory" >&2
+    exit 1
+fi
 if [ ! -f "$INSTALL_DIR/.env" ]; then
     if [ -f "$SCRIPT_DIR/../.env.example" ]; then
-        cp "$SCRIPT_DIR/../.env.example" "$INSTALL_DIR/.env"
+        install -m 600 "$SCRIPT_DIR/../.env.example" "$INSTALL_DIR/.env"
         echo "✓ Copied .env.example to .env (edit with your credentials)"
     fi
 else
@@ -82,9 +87,14 @@ echo ""
 echo "Installing systemd service..."
 TEMPLATE_FILE="$SCRIPT_DIR/../systemd/pikvm-keybow.service.template"
 if [ -f "$TEMPLATE_FILE" ]; then
+    TMP_UNIT="$(mktemp)"
+    trap 'rm -f "${TMP_UNIT:-}"' EXIT
     sed -e "s|{{USER}}|$USER|g" \
         -e "s|{{INSTALL_DIR}}|$INSTALL_DIR|g" \
-        "$TEMPLATE_FILE" | sudo tee /etc/systemd/system/pikvm-keybow.service > /dev/null
+        "$TEMPLATE_FILE" > "$TMP_UNIT"
+    sudo install -m 644 "$TMP_UNIT" /etc/systemd/system/pikvm-keybow.service
+    rm -f "$TMP_UNIT"
+    trap - EXIT
     echo "✓ Generated service file for user '$USER'"
     sudo systemctl daemon-reload
     # Does nothing on a first install. After an update it loads the new files.
